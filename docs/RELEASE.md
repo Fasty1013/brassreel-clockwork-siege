@@ -30,7 +30,7 @@ npm run build:exe   # пересобрать BRASSREEL.exe из launcher/Launche
 
 Обёртка Capacitor 8.5.3 вокруг `dist/` (`capacitor.config.ts`, папка `android/`).
 
-- **Сборка — на GitHub:** `.github/workflows/android.yml` при отправке в `main` (и в ветку `android-build`)
+- **Сборка — на GitHub:** `.github/workflows/android.yml` при отправке в `main`
   прогоняет тесты, собирает игру, `npx cap sync android`, `./gradlew assembleDebug` (JDK 21 и Android SDK —
   на машине GitHub) и выкладывает `BRASSREEL-v<версия>-android.apk` в пред-выпуск **android-latest**
   (страница Releases репозитория) и в артефакты сборки.
