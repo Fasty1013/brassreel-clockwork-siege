@@ -52,6 +52,8 @@ npm run dev              # сервер разработки
 npm run sim -- --runs 1000 --bot veteran --waves 30   # баланс: таблица по волнам
 npm run build && CHROME_PATH=/путь/к/chrome npx tsx tools/qa/shot.ts out.png "<код>"
 npm run build && CHROME_PATH=/путь/к/chrome npx tsx tools/qa/screens.ts shots 844 390 3   # экраны на телефоне
+GOD=1 npx tsx tools/qa/soak.ts phone 20     # бот играет при npm run dev: ловит ошибки JS и зависания (phone | desktop)
+npx tsx tools/qa/spinInterrupt.ts 24        # прокрутка, прерванная «Назад» и сворачиванием
 ```
 
 На Windows `BRASSREEL.exe` раздаёт папку `dist` и открывает игру окном браузера.
