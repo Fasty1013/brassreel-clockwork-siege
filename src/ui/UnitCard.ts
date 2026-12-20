@@ -101,9 +101,12 @@ export class UnitCard extends Phaser.GameObjects.Container {
       if (!pointer.wasTouch) return;
       press?.remove();
       press = scene.time.delayedCall(LONG_PRESS_MS, () => {
-        if (!this.isDragging) this.showTip(tooltip, pointer);
+        press = null;
+        if (this.active && !this.isDragging && this.input?.enabled) this.showTip(tooltip, pointer);
       });
     });
+    // A merge or bench replacement can remove the card before pointerup.
+    this.once(Phaser.GameObjects.Events.DESTROY, () => press?.remove());
     const endPress = (): void => {
       press?.remove();
       press = null;

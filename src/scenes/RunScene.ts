@@ -558,12 +558,14 @@ export class RunScene extends Phaser.Scene {
   }
 
   private toggleHoldReel(reelIndex: number): void {
+    if (this.isSpinning) return;
     RunReducer.dispatch(this.state, { type: 'HOLD_REEL', reelIndex }, this.rng, this.eventBus);
     this.reelView.updateHolds(this.state.heldReels);
     this.refreshHUD();
   }
 
   private nudgeReel(reelIndex: number, direction: 1 | -1): void {
+    if (this.isSpinning) return;
     RunReducer.dispatch(this.state, { type: 'NUDGE_REEL', reelIndex, direction }, this.rng, this.eventBus);
     const grid = ReelManager.extractGrid(this.state.reelStrips, this.state.reelIndices);
     this.reelView.setGrid(grid);
@@ -1008,7 +1010,7 @@ export class RunScene extends Phaser.Scene {
   }
 
   public handleEngageClick(): void {
-    if (this.state.phase !== 'PREP') return;
+    if (this.isSpinning || this.state.phase !== 'PREP') return;
 
     if (this.state.deployedUnits.length === 0) {
       // Quality-of-life: if player clicks Engage with units on bench, auto-deploy them to frontline
@@ -1670,9 +1672,12 @@ export class RunScene extends Phaser.Scene {
         }
       } else if (dropY > 580) {
         // Dropped back onto Bench
-        const benchTarget = this.state.reserveBench.find(
-          (u) => u.instanceId !== droppedCard.unit.instanceId && Math.abs(droppedCard.x - this.getCardX(u.instanceId)) < 40
-        );
+        // Both rows share the same columns. Use the stationary slot, not the dragged card.
+        const benchTarget = this.state.reserveBench.find((u, i) => {
+          const slot = this.benchSlots[i];
+          return slot && u.instanceId !== droppedCard.unit.instanceId &&
+            Math.abs(dropX - slot.x) <= 34 && Math.abs(dropY - slot.y) <= 40;
+        });
 
         if (benchTarget) {
           // SMELT on bench
@@ -1693,10 +1698,6 @@ export class RunScene extends Phaser.Scene {
       this.syncUnitCards();
       this.refreshHUD();
     });
-  }
-
-  private getCardX(unitId: string): number {
-    return this.unitCards.get(unitId)?.x ?? 0;
   }
 
   private refreshHUD(): void {
