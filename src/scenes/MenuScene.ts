@@ -1,4 +1,5 @@
 import Phaser from 'phaser';
+import { bindShortcut } from '@ui/shortcut';
 import { UISkin } from '../art/ui/UISkin';
 import { setLocale, getLocale } from '@data/i18n';
 import { SoundManager } from '../audio/SoundManager';
@@ -207,9 +208,9 @@ export class MenuScene extends Phaser.Scene {
     const startFromKeys = () => {
       if (!this.anyModalOpen()) startGame();
     };
-    this.input.keyboard?.on('keydown-SPACE', startFromKeys);
-    this.input.keyboard?.on('keydown-ENTER', startFromKeys);
-    this.input.keyboard?.on('keydown-ESC', () => {
+    bindShortcut(this, 'keydown-SPACE', startFromKeys);
+    bindShortcut(this, 'keydown-ENTER', startFromKeys);
+    bindShortcut(this, 'keydown-ESC', () => {
       if (this.settingsModal?.visible) this.settingsModal.hide();
       else if (canResume && !this.anyModalOpen()) resumeRun();
     });

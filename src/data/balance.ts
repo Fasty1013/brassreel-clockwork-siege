@@ -39,6 +39,11 @@ export const BALANCE = {
   BENCH_MELT_COGS: 3,
   /** robots allowed on the field before skill-tree upgrades */
   BASE_UNIT_CAP: 5,
+  // Lira's optional missions, only on the corresponding chapter boss.
+  MISSION_SHIELD_PCT: 20,
+  MISSION_DAMAGE_PCT: 10,
+  MISSION_SPEED_PCT: 12,
+  MISSION_FRONT_PCT: 18,
   /** +50% HP and damage per level above 1 */
   LEVEL_STAT_BONUS: 0.5,
   /** reaching these levels offers an evolution branch choice */

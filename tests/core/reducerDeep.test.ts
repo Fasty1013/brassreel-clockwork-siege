@@ -1,4 +1,5 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
+import { HeatManager } from '@core/heat/heat';
 import { RunStateManager } from '@core/state/RunState';
 import { RunReducer } from '@core/state/reducer';
 import { PrngManager } from '@core/prng/prngManager';
@@ -41,6 +42,43 @@ describe('Deep Reducer Transitions & Game Loop Suite', () => {
     RunReducer.dispatch(state, { type: 'HOLD_REEL', reelIndex: 1 }, rng);
     expect(state.heldReels[1]).toBe(false);
     expect(state.holdsLeft).toBe(2);
+  });
+
+  it('can release the last manual hold without another charge', () => {
+    const state = RunStateManager.createInitialState('last-hold');
+    const rng = PrngManager.createStreams(state.seed);
+    state.holdsLeft = 1;
+    for (const reelIndex of [0, 1, 0] as const) {
+      RunReducer.dispatch(state, { type: 'HOLD_REEL', reelIndex }, rng);
+    }
+    expect(state.heldReels).toEqual([false, false, false]);
+    expect(state.holdsLeft).toBe(1);
+  });
+
+  it('clears stale payouts and never refunds a forced jam as a manual hold', () => {
+    const state = RunStateManager.createInitialState('jam');
+    const rng = PrngManager.createStreams(state.seed);
+    RunReducer.dispatch(state, { type: 'SPIN' }, rng);
+    expect(state.lastSpinResult).toBeDefined();
+    state.freeSpinsLeft = 0;
+    state.economy.steam = 5;
+    const before = state.holdsLeft;
+    const jam = vi.spyOn(HeatManager, 'rollForJam').mockReturnValueOnce({ isJammed: true, lockedReelIndex: 2 });
+    try {
+      RunReducer.dispatch(state, { type: 'SPIN' }, rng);
+    } finally {
+      jam.mockRestore();
+    }
+    expect(state.lastSpinResult).toBeUndefined();
+    RunReducer.dispatch(state, { type: 'HOLD_REEL', reelIndex: 2 }, rng);
+    expect(state.holdsLeft).toBe(before);
+    expect(state.heldReels[2]).toBe(true);
+    const index = state.reelIndices[2];
+    state.freeSpinsLeft = 1;
+    RunReducer.dispatch(state, { type: 'SPIN' }, rng);
+    expect(state.reelIndices[2]).toBe(index);
+    expect(state.heldReels[2]).toBe(false);
+    expect(state.heat.isReelLockedFromJam[2]).toBe(false);
   });
 
   it('executes SMELT with mod transfer via reducer', () => {

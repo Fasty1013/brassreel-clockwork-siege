@@ -12,6 +12,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 
 import { MetaManager } from '../../src/core/meta/metaManager';
+import { missionAt } from '../../src/core/campaign/missions';
 import { MetaState } from '../../src/core/meta/metaSchema';
 
 export type BotName = 'random' | 'greedy' | 'smart' | 'veteran' | 'veteran-noskills' | 'veteran-noholds' | 'veteran-symbols' | 'veteran-nogadgets';
@@ -139,6 +140,9 @@ export function runSimulationRun(
     if (state.phase !== 'PREP') break;
 
     // 1. PREP Phase
+    // Alternate routes without consuming any random numbers. The bot keeps its own formation.
+    const mission = missionAt(wave);
+    if (mission) RunReducer.dispatch(state, { type: 'CHOOSE_ROUTE', route: mission.routes[runId % 2] }, rng, bus);
     if (bot.interactive) {
       for (let round = 0; round < MAX_BOT_ROUNDS; round++) {
         const commands = bot.decidePrepActions(state, rng);

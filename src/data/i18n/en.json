@@ -1,5 +1,76 @@
 {
+  "inspection": {
+    "banner": "INSPECTION  ·  Win in {seconds}s  ·  +{cogs} cogs",
+    "success": "Inspection passed! +{cogs} bonus cogs",
+    "fail": "Time ran out. Boiler lost {hp} HP."
+  },
+  "mission": {
+    "call": "LIRA   /   RADIO   •   WAVE {wave}",
+    "question": "Which route do we cover?",
+    "goal": "OBJECTIVE FOR WAVE {wave}",
+    "aid": "SUPPORT ON WAVE {boss}",
+    "hint": "Pick one route. If the mission fails, the siege continues without reinforcements.",
+    "ready": "✓ Ready",
+    "wait": "Check formation",
+    "accepted": "Lira calling",
+    "won": "Mission complete",
+    "lost": "No reinforcements",
+    "3": "The last tram is stuck on the bridge. Our gunners in the tower need a signal. I can only reach one of them.",
+    "13": "Acid is seeping into the pump house. The water has reached the switchboard. Where do we send the last of the steam?",
+    "23": "I found a tunnel beneath the Citadel. One exit leads to the Colossus guns, the other to the shelter under the forge.",
+    "tram": {
+      "name": "Rescue the tram",
+      "goal": "Cover the top and bottom rows.",
+      "aid": "Each robot gets a shield worth {shield}% of HP.",
+      "win": "The tram is across! The driver brought us armour plates.",
+      "fail": "The bridge lifted. The driver took the armour back to the depot.",
+      "return": "The tram driver reports all armour secured!"
+    },
+    "beacon": {
+      "name": "Light the beacon",
+      "goal": "Put two robots in the middle row.",
+      "aid": "Robots deal {damage}% more damage.",
+      "win": "Beacon lit. The gunners can see every seam in the Baron's armour.",
+      "fail": "The wick blew out. The gunners lost us in the smoke.",
+      "return": "The gunners marked the weak spots."
+    },
+    "pumps": {
+      "name": "Start the pumps",
+      "goal": "Win without using the emergency valve.",
+      "aid": "One extra valve use.",
+      "win": "Hear that? The pumps are filling the backup line again.",
+      "fail": "The valve drained the steam. The pumps never started.",
+      "return": "Backup line at pressure. Open the valve!"
+    },
+    "relay": {
+      "name": "Close the circuit",
+      "goal": "Occupy at least four different rows.",
+      "aid": "Attack speed increases by {speed}%.",
+      "win": "Power is back! The clockmakers can tune our motors before the Empress arrives.",
+      "fail": "The circuit broke. The clockmakers only saved their tools.",
+      "return": "Motors tuned. Hear them ticking faster?"
+    },
+    "breach": {
+      "name": "Blast the gates",
+      "goal": "Put 3 robots in the two rightmost columns.",
+      "aid": "Right half of the field deals +{front}% damage.",
+      "win": "The gates fell. We have a clear shot at the reactor from the right.",
+      "fail": "The patrol found the fuse. The gates held.",
+      "return": "Reactor exposed! Fire from the right!"
+    },
+    "shelter": {
+      "name": "Evacuate the city",
+      "goal": "Put 3 robots in the two leftmost columns.",
+      "aid": "Block one more breach at the boiler.",
+      "win": "Everyone is safe. The townsfolk brought iron doors for a barricade.",
+      "fail": "Tunnel blocked. Everyone fled to the mines. The boiler is unguarded.",
+      "return": "The townsfolk are holding the barricade!"
+    }
+  },
   "ui": {
+    "jam_stopped": "Jammed! Spin interrupted",
+    "breach_damage": "Breach! Boiler −{damage} HP",
+    "breach_blocked": "Breach blocked! Boiler safe",
     "title": "BRASSREEL: Clockwork Siege",
     "play": "Start Defense",
     "settings": "Settings",

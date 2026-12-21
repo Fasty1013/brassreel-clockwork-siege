@@ -4,7 +4,7 @@
  *   npm run dev    (or any server with the game)
  *   npx tsx tools/qa/soak.ts [desktop|phone] [minutes]
  *
- * Env: GAME_URL (default http://localhost:5173/), CHROME_PATH, SOFTWARE=1 (no GPU; frames are
+ * Env: SHOW=1 (visible Chrome), GAME_URL (default http://localhost:5173/), CHROME_PATH, SOFTWARE=1 (no GPU; frames are
  * slow and timings stretch), GOD=1 (boiler never empties,
  * to reach later acts and bosses), OUT (folder for screenshots of problems).
  *
@@ -18,6 +18,9 @@
 import puppeteer, { type Page } from 'puppeteer-core';
 import fs from 'fs';
 import path from 'path';
+import { SKILLS } from '../../src/data/skills';
+import { SmeltManager } from '../../src/core/smelt/smelt';
+import type { UnitInstance } from '../../src/core/units/unitFactory';
 
 const MODE = (process.argv[2] ?? 'desktop') as 'desktop' | 'phone';
 const MINUTES = Number(process.argv[3] ?? 10);
@@ -49,6 +52,7 @@ interface Look {
   deployed?: number;
   cap?: number;
   dialogue: boolean;
+  mission: boolean;
   evo: boolean;
   core: boolean;
   jackpot: boolean;
@@ -61,11 +65,10 @@ interface Look {
 
 async function look(page: Page): Promise<Look | null> {
   return page
-    .evaluate(async () => {
+    .evaluate(() => {
       const w = window as any;
       const g = w.game;
       if (!g) return null;
-      const dm = (await import(String('/src/ui/DialogueModal.ts'))).DialogueModal as any;
       const active = g.scene.getScenes(true).map((s: any) => s.scene.key);
       const run = g.scene.getScene('RunScene') as any;
       const st = run?.state;
@@ -82,7 +85,8 @@ async function look(page: Page): Promise<Look | null> {
         bench: st?.reserveBench?.length,
         deployed: st?.deployedUnits?.length,
         cap: on ? undefined : undefined,
-        dialogue: dm.openCount > 0,
+        dialogue: on && run.input.keyboard?.enabled === false,
+        mission: Boolean(on && run.missionModal?.visible),
         evo: Boolean(on && run.evolutionModal?.visible),
         core: Boolean(on && run.coreDraftModal?.visible),
         jackpot: Boolean(on && run.jackpotModal?.visible),
@@ -94,13 +98,17 @@ async function look(page: Page): Promise<Look | null> {
       } as any;
     })
     .catch((e) => {
-      problems.push(`evaluate failed: ${e?.message ?? e}`);
+      const message = `evaluate failed: ${e?.message ?? e}`;
+      if (problems.at(-1) !== message) {
+        problems.push(message);
+        log(message);
+      }
       return null;
     });
 }
 
 /** Clicks a random choice inside a window (a card or button that listens to the click). */
-async function pickInWindow(page: Page, which: 'evolutionModal' | 'coreDraftModal' | 'jackpotModal'): Promise<string> {
+async function pickInWindow(page: Page, which: 'missionModal' | 'evolutionModal' | 'coreDraftModal' | 'jackpotModal'): Promise<string> {
   return page.evaluate((key) => {
     const run = (window as any).game.scene.getScene('RunScene') as any;
     const modal = run[key];
@@ -126,12 +134,9 @@ async function deploy(page: Page): Promise<void> {
   await page.evaluate(async () => {
     const run = (window as any).game.scene.getScene('RunScene') as any;
     const st = run.state;
-    const { SkillManager } = await import(String('/src/core/skills/skills.ts'));
-    const cap = SkillManager.unitCap(st);
     const taken = new Set(st.deployedUnits.map((u: any) => `${u.deployedSlot.col},${u.deployedSlot.row}`));
     const rowsUsed = new Set(st.deployedUnits.map((u: any) => u.deployedSlot.row));
     for (const u of [...st.reserveBench]) {
-      if (st.deployedUnits.length >= cap) break;
       let row = [0, 1, 2, 3, 4].find((r) => !rowsUsed.has(r)) ?? Math.floor(Math.random() * 5);
       let col = u.stats?.attackRange > 1 ? 0 : 2;
       let tries = 0;
@@ -140,7 +145,9 @@ async function deploy(page: Page): Promise<void> {
         if (col === 0) row = (row + 1) % 5;
         tries++;
       }
+      const before = st.deployedUnits.length;
       run.deployUnit(u.instanceId, col, row);
+      if (st.deployedUnits.length === before) break; // the game's own unit cap
       taken.add(`${col},${row}`);
       rowsUsed.add(row);
     }
@@ -153,9 +160,7 @@ async function toScreen(page: Page, wx: number, wy: number): Promise<{ x: number
     (x, y) => {
       const g = (window as any).game;
       const cam = g.scene.getScene('RunScene').cameras.main;
-      const v = cam.worldView;
-      const cx = cam.x + ((x - v.x) / v.width) * cam.width;
-      const cy = cam.y + ((y - v.y) / v.height) * cam.height;
+      const { x: cx, y: cy } = cam.matrix.transformPoint(x - cam.scrollX, y - cam.scrollY);
       const rect = g.canvas.getBoundingClientRect();
       return { x: rect.left + (cx / g.scale.width) * rect.width, y: rect.top + (cy / g.scale.height) * rect.height };
     },
@@ -226,34 +231,32 @@ async function chaos(page: Page, what: 'drag' | 'press' | 'windows'): Promise<vo
 
 /** Merges one pair of robots (same line and level) the way a drop on a robot does, buys a skill. */
 async function merge(page: Page): Promise<void> {
-  await page.evaluate(async () => {
+  // A production build doesn't serve /src. Check the robots in Node and send just the command.
+  const all: UnitInstance[] = await page.evaluate(() => {
+    const st = (window as any).game.scene.getScene('RunScene').state;
+    return [...st.deployedUnits, ...st.reserveBench];
+  });
+  const first = all.find(a => all.some(b => !SmeltManager.canMerge(a, b)));
+  const second = first && all.find(b => !SmeltManager.canMerge(first, b));
+  await page.evaluate(({ target, sacrifice, skill }) => {
     const run = (window as any).game.scene.getScene('RunScene') as any;
-    const st = run.state;
-    const { SmeltManager } = await import(String('/src/core/smelt/smelt.ts'));
-    const all = [...st.deployedUnits, ...st.reserveBench];
-    outer: for (const a of all) {
-      for (const b of all) {
-        if (a !== b && !SmeltManager.canMerge(a, b)) {
-          run.tryMerge(a.instanceId, b.instanceId);
-          run.syncUnitCards();
-          run.refreshHUD();
-          break outer;
-        }
-      }
+    if (target && sacrifice) {
+      run.tryMerge(target, sacrifice);
+      run.syncUnitCards();
+      run.refreshHUD();
     }
-    // a skill now and then (the tree's own event)
-    const { SKILLS } = await import(String('/src/data/skills.ts')).catch(() => ({ SKILLS: [] as any[] }));
-    const list: any[] = Array.isArray(SKILLS) ? SKILLS : Object.values(SKILLS ?? {});
-    const pick = list[Math.floor(Math.random() * list.length)];
-    if (pick && run.skillTreeModal) run.skillTreeModal.emit('buy_skill', pick.id);
+    if (!run.evolutionModal.visible) run.skillTreeModal.emit('buy_skill', skill);
+  }, {
+    target: first?.instanceId, sacrifice: second?.instanceId,
+    skill: SKILLS[Math.floor(Math.random() * SKILLS.length)].id
   });
 }
 
 async function main(): Promise<void> {
   const browser = await puppeteer.launch({
     executablePath: CHROME,
-    headless: true,
-    args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required', ...(process.env.SOFTWARE === '1' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--enable-gpu', '--ignore-gpu-blocklist'])]
+    headless: process.env.SHOW !== '1',
+    args: ['--mute-audio', '--window-size=1320,840', '--autoplay-policy=no-user-gesture-required', ...(process.env.SOFTWARE === '1' ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--enable-gpu', '--ignore-gpu-blocklist'])]
   });
   const page = await browser.newPage();
   // tsx (esbuild) wraps named functions in __name(); the page has no such helper
@@ -281,7 +284,7 @@ async function main(): Promise<void> {
     await page.setViewport({ width: 915, height: 412, deviceScaleFactor: 2.625, isMobile: true, hasTouch: true });
     await page.setUserAgent('Mozilla/5.0 (Linux; Android 14; 2210129SG) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36');
   } else {
-    await page.setViewport({ width: 1920, height: 1080 });
+    await page.setViewport(process.env.SHOW === '1' ? { width: 1280, height: 720 } : { width: 1920, height: 1080 });
   }
   page.on('pageerror', (err: any) => {
     const m = `PAGE ERROR: ${err?.message ?? err}\n${(err?.stack ?? '').split('\n').slice(0, 6).join('\n')}`;
@@ -335,7 +338,8 @@ async function main(): Promise<void> {
     }
 
     // 2. the run must keep moving
-    const key = `${s.scenes.join(',')}|${s.phase}|${s.wave}|${s.dialogue}|${s.evo}|${s.core}|${s.jackpot}|${s.shop}|${s.result}`;
+    const key = [s.scenes.join(','), s.phase, s.wave, s.dialogue, s.mission, s.evo, s.core, s.jackpot,
+      s.shop, s.result, s.free, s.steam, s.deployed, s.bench].join('|');
     if (key !== lastKey) {
       lastKey = key;
       keySince = Date.now();
@@ -374,6 +378,12 @@ async function main(): Promise<void> {
     }
     if (s.dialogue) {
       await page.keyboard.press(Math.random() < 0.5 ? 'Escape' : 'Space');
+      await sleep(400);
+      continue;
+    }
+    if (s.mission) {
+      const error = await pickInWindow(page, 'missionModal');
+      if (error) problems.push(error);
       await sleep(400);
       continue;
     }
@@ -440,6 +450,7 @@ async function main(): Promise<void> {
         problems.push(msg);
         log(msg);
       }
+      keySince = Date.now();
       continue;
     }
 
@@ -502,6 +513,7 @@ async function main(): Promise<void> {
     await sleep(500);
   }
 
+  if (!maxWave) problems.push('No playable wave observed');
   log(`done: ${waves} waves, ${runs} runs started, best wave ${maxWave}, ${problems.length} problems`);
   if (problems.length) {
     console.log('\n=== PROBLEMS ===\n' + [...new Set(problems)].join('\n---\n'));

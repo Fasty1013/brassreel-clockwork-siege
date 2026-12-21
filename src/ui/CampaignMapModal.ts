@@ -4,6 +4,9 @@ import { ACTS, WAVES_PER_ACT } from '@data/acts';
 import { t } from '@data/i18n';
 import { backdrop, button, panel, text, title, UI } from './ModalKit';
 import { fitBox } from './TextStyles';
+import type { RunState } from '@core/state/RunState';
+import { MISSIONS } from '@core/campaign/missions';
+import { supportText } from './MissionModal';
 
 const TILE_W = 132;
 const TILE_H = 112;
@@ -48,13 +51,13 @@ export class CampaignMapModal extends Phaser.GameObjects.Container {
 
     button(this, 600, 422, 240, 56, 'ЗАКРЫТЬ', () => this.hide(), { kind: 'plain', size: 24 });
 
-    this.setDepth(950);
+    this.setDepth(10200); // K also opens the map over the shop and wave results.
     this.setVisible(false);
     scene.add.existing(this);
   }
 
-  public open(currentWave: number): void {
-    this.refresh(currentWave);
+  public open(currentWave: number, missions?: RunState['missions']): void {
+    this.refresh(currentWave, missions);
     this.setVisible(true);
   }
 
@@ -63,7 +66,7 @@ export class CampaignMapModal extends Phaser.GameObjects.Container {
     this.emit('closed');
   }
 
-  private refresh(currentWave: number): void {
+  private refresh(currentWave: number, missions: RunState['missions']): void {
     const c = this.dynamic;
     c.removeAll(true);
     const total = WAVES_DATA.length;
@@ -84,6 +87,14 @@ export class CampaignMapModal extends Phaser.GameObjects.Container {
         origin: [0, 0.5]
       });
       text(c, left + rowW, y, `босс: ${info.boss} · часть Регулятора: ${info.part}`, 20, UI.MUTED, { origin: [1, 0.5] });
+      const mission = MISSIONS[row];
+      const order = missions?.[mission.wave];
+      if (order) {
+        const detail = order.success === undefined ? t(`mission.${order.route}.goal`) :
+          order.success ? supportText(order.route) : t('mission.lost');
+        fitBox(text(c, 0, y + 185, t(`mission.${order.route}.name`) + '  ·  ' + detail, 23,
+          order.success === false ? UI.RED : UI.TEAL), rowW, 32);
+      }
 
       for (let i = 0; i < WAVES_PER_ACT; i++) {
         const wave = row * WAVES_PER_ACT + i + 1;
@@ -103,7 +114,7 @@ export class CampaignMapModal extends Phaser.GameObjects.Container {
         tile.setStrokeStyle(here ? 4 : 2, here ? 0xffd166 : def.isBoss ? accent : 0x534764);
         c.add(tile);
 
-        const mark = done ? '✓' : here ? '▶' : def.isBoss ? '★' : def.isInspection ? '⚙' : '';
+        const mark = done ? '✓' : here ? '▶' : def.isBoss ? '★' : def.isInspection ? '⚙' : wave === mission.wave ? '◆' : '';
         text(c, x - TILE_W / 2 + 10, ty - TILE_H / 2 + 16, `${wave}`, 22, here ? UI.GOLD : done ? UI.GREEN : UI.CREAM, {
           fontStyle: 'bold',
           origin: [0, 0.5]

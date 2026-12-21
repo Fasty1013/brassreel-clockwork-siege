@@ -13,6 +13,8 @@
     "typecheck": "tsc --noEmit",
     "sim": "tsx tools/sim/runner.ts",
     "playtest": "tsx tests/e2e/playtestBrowser.ts",
+    "qa:input": "node tools/qa/inputRace.mjs",
+    "qa:missions": "node tools/qa/missionFlow.mjs",
     "desktop:preview": "vite preview",
     "build:exe": "powershell -Command \"& 'C:\\Windows\\Microsoft.NET\\Framework64\\v4.0.30319\\csc.exe' /target:winexe /out:BRASSREEL.exe /r:System.Windows.Forms.dll /r:System.Drawing.dll launcher\\Launcher.cs\""
   },

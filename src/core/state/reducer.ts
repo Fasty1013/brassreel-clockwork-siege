@@ -15,8 +15,10 @@ import { BALANCE } from '@data/balance';
 import { CORES_DATA } from '@data/cores';
 import { EventBus } from '../events/events';
 import { GadgetManager } from '../gadgets/gadgets';
+import { applyBossSupport, chooseRoute, finishMission, type Route } from '../campaign/missions';
 
 export type RunCommand =
+  | { type: 'CHOOSE_ROUTE'; route: Route }
   | { type: 'SPIN' }
   | { type: 'HOLD_REEL'; reelIndex: number }
   | { type: 'NUDGE_REEL'; reelIndex: number; direction: 1 | -1 }
@@ -96,6 +98,9 @@ export class RunReducer {
     const coreEngine = new CoreEngine(state.activeCores);
 
     switch (command.type) {
+      case 'CHOOSE_ROUTE':
+        chooseRoute(state, command.route);
+        return state;
       case 'SPIN': {
         if (state.phase !== 'PREP') return state;
 
@@ -120,8 +125,10 @@ export class RunReducer {
             // Spare Gasket: the jam is cancelled and the spin goes on
             state.consumables.gaskets--;
           } else if (jamCheck.isJammed) {
+            state.lastSpinResult = undefined; // no payout on a jam, even after a winning spin
             const lockedReel = jamCheck.lockedReelIndex ?? 0;
             if (!GadgetManager.owns(state, 'gadget_insulated_gloves') && !coreEngine.hasModifier('safe_jam')) {
+              state.heat.isReelLockedFromJam[lockedReel] = true;
               state.heldReels[lockedReel] = true;
             }
 
@@ -155,6 +162,7 @@ export class RunReducer {
         );
         state.reelIndices = nextIndices;
         state.heldReels = [false, false, false]; // Reset holds after spin
+        state.heat.isReelLockedFromJam = [false, false, false];
 
         const grid = ReelManager.extractGrid(state.reelStrips, state.reelIndices);
         const evalResult = ReelManager.evaluateGrid(grid, {
@@ -246,7 +254,8 @@ export class RunReducer {
       }
 
       case 'HOLD_REEL': {
-        if (state.phase !== 'PREP' || state.holdsLeft <= 0) return state;
+        if (state.phase !== 'PREP' || state.heat.isReelLockedFromJam[command.reelIndex]) return state;
+        if (!state.heldReels[command.reelIndex] && state.holdsLeft <= 0) return state;
         if (command.reelIndex >= 0 && command.reelIndex < 3) {
           state.heldReels[command.reelIndex] = !state.heldReels[command.reelIndex];
           if (state.heldReels[command.reelIndex]) {
@@ -422,6 +431,7 @@ export class RunReducer {
         CoreEffects.applyBattleStart(state, state.combatState);
         GadgetManager.applyBattleStart(state, state.combatState);
         CombatEngine.applyStartQuirks(state.combatState);
+        applyBossSupport(state, state.combatState);
         this.waveController = new WaveController(state.waveNumber, state.threat ?? 0, state.evolution);
         this.waveController.initWaveSpawns(rng.combat);
         eventBus?.emit('wave_started', { waveNumber: state.waveNumber, actNumber: state.actNumber });
@@ -438,6 +448,7 @@ export class RunReducer {
           state.phase = 'GAME_OVER';
           eventBus?.emit('run_defeat', { waveFailed: state.waveNumber });
         } else if (state.combatState.isVictory) {
+          finishMission(state);
           state.phase = 'RESULT';
           const waveDef = this.waveController.getCurrentWaveDef();
           const earned = waveDef.rewardCogs + state.combatState.cogsEarned + SkillManager.bonusWaveCogs(state);

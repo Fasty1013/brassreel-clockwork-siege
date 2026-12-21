@@ -6,6 +6,7 @@ import { EconomyState, EconomyManager } from '../economy/economy';
 import { CombatSimulationState } from '../combat/combatEngine';
 import { ConsumableStock, GadgetManager } from '../gadgets/gadgets';
 import type { EvolutionPlan, FormationReport } from '../waves/enemyEvolution';
+import type { MissionRecord } from '../campaign/missions';
 
 export type RunPhase = 'PREP' | 'BATTLE' | 'RESULT' | 'SHOP' | 'GAME_OVER' | 'VICTORY';
 
@@ -31,6 +32,8 @@ export interface RunState {
   lastSpinResult?: SpinResult;
   combatState?: CombatSimulationState;
   pendingEvolutionUnitId?: string;
+  /** Keyed by mission wave. Optional for saves from before the radio calls. */
+  missions?: Partial<Record<number, MissionRecord>>;
   /** jackpot robot just summoned and the legendaries it can still be swapped for (CHOOSE_JACKPOT) */
   pendingJackpot?: { unitId: string; choices: string[] };
   /** in-run skill tree: node id -> bought rank */

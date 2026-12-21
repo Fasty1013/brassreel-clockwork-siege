@@ -23,6 +23,9 @@ import { SmeltManager } from '@core/smelt/smelt';
 import { SkillManager } from '@core/skills/skills';
 import { GadgetManager } from '@core/gadgets/gadgets';
 import { CampaignManager } from '@core/campaign/campaign';
+import { bossSupport, meetsObjective, missionAt } from '@core/campaign/missions';
+import { MissionModal, supportText } from '@ui/MissionModal';
+import { bindShortcut } from '@ui/shortcut';
 import { CHAPTERS, STORY_SCENES, WAVE_LINES, chapterForWave } from '@data/story';
 import { DialogueModal } from '@ui/DialogueModal';
 import { fitBox, keyHint } from '@ui/TextStyles';
@@ -99,6 +102,8 @@ export class RunScene extends Phaser.Scene {
   /** Regulator parts recovered during this run (lit in the top-left gauge) */
   private partsThisRun: string[] = [];
   private jackpotModal: JackpotModal | null = null;
+  private missionModal: MissionModal | null = null;
+  private inspectionResult = '';
   /** started with «Продолжить забег» from a run saved on the device */
   private resumeRequested = false;
   private resumed = false;
@@ -197,6 +202,8 @@ export class RunScene extends Phaser.Scene {
 
     // Reset collections (the scene object outlives a restart; its windows do not)
     this.jackpotModal = null;
+    this.missionModal = null;
+    this.inspectionResult = '';
     this.unitCards.clear();
     this.enemyVisuals.clear();
     this.benchSlots = [];
@@ -285,12 +292,53 @@ export class RunScene extends Phaser.Scene {
     if (this.resumed) {
       this.reelView.updateHolds(this.state.heldReels);
       this.refreshScout();
-      this.offerJackpotChoice();
+      this.restoreChoices();
       this.showFloatingText(960, 360, `Забег продолжен: волна ${this.state.waveNumber}`, '#ffd166');
     } else {
       this.playStory(CHAPTERS[0].intro);
     }
     this.saveRun();
+  }
+
+  private restoreChoices(): void {
+    const id = this.state.pendingEvolutionUnitId;
+    const robot = id && [...this.state.deployedUnits, ...this.state.reserveBench].find(u => u.instanceId === id);
+    if (robot) {
+      const def = UNITS_DATA[robot.defId];
+      if (def?.evolutionBranchA && def.evolutionBranchB) {
+        this.evolutionModal.showEvolution(robot.instanceId, def.evolutionBranchA, def.evolutionBranchB, robot.starRank);
+      }
+    }
+    this.offerJackpotChoice();
+    this.offerMission();
+  }
+
+  private offerMission(): void {
+    const wave = this.state.waveNumber;
+    const mission = missionAt(wave);
+    if (!mission || this.state.missions?.[wave]) return;
+    this.hideHints();
+    this.missionModal = new MissionModal(this, mission, route => {
+      RunReducer.dispatch(this.state, { type: 'CHOOSE_ROUTE', route }, this.rng, this.eventBus);
+      this.missionModal?.destroy();
+      this.missionModal = null;
+      SoundManager.getInstance().playButtonClick();
+      this.refreshMissionPlate();
+      this.saveRun();
+    });
+  }
+
+  private refreshMissionPlate(): void {
+    if (this.state.phase !== 'PREP') return;
+    const order = this.state.missions?.[this.state.waveNumber];
+    const support = bossSupport(this.state);
+    if (order) {
+      const route = order.route;
+      const status = route === 'pumps' ? 'accepted' : meetsObjective(this.state, route) ? 'ready' : 'wait';
+      this.speechBubbleText.setText(t('mission.' + status) + '\n' + t(`mission.${route}.goal`));
+    } else if (support) {
+      this.speechBubbleText.setText(t(`mission.${support}.return`) + '\n' + supportText(support));
+    }
   }
 
   /** Jackpot: let the player swap the summoned legendary for another (state.pendingJackpot). */
@@ -366,6 +414,7 @@ export class RunScene extends Phaser.Scene {
     const chapter = chapterForWave(wave);
     this.speechBubbleText?.setText(`${chapter.title} · волна ${wave}/30\n${WAVE_LINES[wave - 1] ?? ''}`);
     this.refreshScout();
+    this.refreshMissionPlate();
   }
 
   /** Scouting line under the campaign ribbon; hover it for what each mutation does and how to beat it. */
@@ -456,26 +505,41 @@ export class RunScene extends Phaser.Scene {
     this.playStory(result.chapter.outro, onDone);
   }
 
+  private choosing(): boolean {
+    return Boolean(this.missionModal || this.evolutionModal.visible || this.jackpotModal?.visible ||
+      this.coreDraftModal.visible || DialogueModal.isBusy());
+  }
+
+  private fieldBlocked(): boolean {
+    return this.choosing() || this.skillTreeModal.visible || this.campaignMap.visible;
+  }
+
   private setupKeyboardShortcuts(): void {
     if (!this.input || !this.input.keyboard) return;
 
     // Fullscreen: F or F11
-    this.input.keyboard.on('keydown-F', () => {
+    bindShortcut(this, 'keydown-F', () => {
       this.scale.toggleFullscreen();
     });
-    this.input.keyboard.on('keydown-F11', (event: KeyboardEvent) => {
+    bindShortcut(this, 'keydown-F11', event => {
       if (event && event.preventDefault) event.preventDefault();
       this.scale.toggleFullscreen();
     });
 
     // Mute: M
-    this.input.keyboard.on('keydown-M', () => {
+    bindShortcut(this, 'keydown-M', () => {
       SoundManager.getInstance().toggleMute();
       this.refreshHUD();
     });
 
+    // Pointer backdrops do not stop keyboard events from reaching the field below them.
+    const onFieldKey = (event: string, action: () => void): void => {
+      bindShortcut(this, event, () => {
+        if (!this.fieldBlocked()) action();
+      });
+    };
     // Space: Spin in PREP, advance in RESULT / SHOP
-    this.input.keyboard.on('keydown-SPACE', () => {
+    onFieldKey('keydown-SPACE', () => {
       if (this.state.phase === 'PREP') {
         this.handleSpinClick();
       } else if (this.state.phase === 'RESULT' && this.waveResultContainer.visible) {
@@ -487,7 +551,7 @@ export class RunScene extends Phaser.Scene {
     });
 
     // Enter: Engage battle in PREP, next wave in SHOP
-    this.input.keyboard.on('keydown-ENTER', () => {
+    onFieldKey('keydown-ENTER', () => {
       if (this.state.phase === 'PREP') {
         this.handleEngageClick();
       } else if (this.state.phase === 'SHOP') {
@@ -496,7 +560,7 @@ export class RunScene extends Phaser.Scene {
     });
 
     // Keys 1, 2, 3: Hold reels in PREP; Speed 1x, 2x, 4x in BATTLE
-    this.input.keyboard.on('keydown-ONE', () => {
+    onFieldKey('keydown-ONE', () => {
       if (this.state.phase === 'PREP') {
         this.toggleHoldReel(0);
       } else if (this.state.phase === 'BATTLE') {
@@ -504,7 +568,7 @@ export class RunScene extends Phaser.Scene {
         this.speedButtonText.setText('СКОРОСТЬ: 1×');
       }
     });
-    this.input.keyboard.on('keydown-TWO', () => {
+    onFieldKey('keydown-TWO', () => {
       if (this.state.phase === 'PREP') {
         this.toggleHoldReel(1);
       } else if (this.state.phase === 'BATTLE') {
@@ -512,12 +576,12 @@ export class RunScene extends Phaser.Scene {
         this.speedButtonText.setText('СКОРОСТЬ: 2×');
       }
     });
-    this.input.keyboard.on('keydown-THREE', () => {
+    onFieldKey('keydown-THREE', () => {
       if (this.state.phase === 'PREP') {
         this.toggleHoldReel(2);
       }
     });
-    this.input.keyboard.on('keydown-FOUR', () => {
+    onFieldKey('keydown-FOUR', () => {
       if (this.state.phase === 'BATTLE') {
         this.speedMultiplier = 4;
         this.speedButtonText.setText('СКОРОСТЬ: 4×');
@@ -525,31 +589,31 @@ export class RunScene extends Phaser.Scene {
     });
 
     // Keys Q, W, E: Nudge reels in PREP
-    this.input.keyboard.on('keydown-Q', () => {
+    onFieldKey('keydown-Q', () => {
       if (this.state.phase === 'PREP' && this.state.nudgesLeft > 0) {
         this.nudgeReel(0, 1);
       }
     });
-    this.input.keyboard.on('keydown-W', () => {
+    onFieldKey('keydown-W', () => {
       if (this.state.phase === 'PREP' && this.state.nudgesLeft > 0) {
         this.nudgeReel(1, 1);
       }
     });
-    this.input.keyboard.on('keydown-E', () => {
+    onFieldKey('keydown-E', () => {
       if (this.state.phase === 'PREP' && this.state.nudgesLeft > 0) {
         this.nudgeReel(2, 1);
       }
     });
 
     // Key V: Emergency Valve in BATTLE
-    this.input.keyboard.on('keydown-V', () => {
+    onFieldKey('keydown-V', () => {
       if (this.state.phase === 'BATTLE' && this.state.combatState && !this.state.combatState.valveUsed) {
         RunReducer.dispatch(this.state, { type: 'USE_VALVE', choice: 'slow' }, this.rng, this.eventBus);
       }
     });
 
     // Key P: Pause toggle in BATTLE
-    this.input.keyboard.on('keydown-P', () => {
+    onFieldKey('keydown-P', () => {
       if (this.state.phase === 'BATTLE') {
         this.speedMultiplier = this.speedMultiplier === 0 ? 1 : 0;
         this.speedButtonText.setText(this.speedMultiplier === 0 ? 'ПАУЗА ❚❚' : `СКОРОСТЬ: ${this.speedMultiplier}×`);
@@ -558,14 +622,14 @@ export class RunScene extends Phaser.Scene {
   }
 
   private toggleHoldReel(reelIndex: number): void {
-    if (this.isSpinning) return;
+    if (this.isSpinning || this.fieldBlocked()) return;
     RunReducer.dispatch(this.state, { type: 'HOLD_REEL', reelIndex }, this.rng, this.eventBus);
     this.reelView.updateHolds(this.state.heldReels);
     this.refreshHUD();
   }
 
   private nudgeReel(reelIndex: number, direction: 1 | -1): void {
-    if (this.isSpinning) return;
+    if (this.isSpinning || this.fieldBlocked()) return;
     RunReducer.dispatch(this.state, { type: 'NUDGE_REEL', reelIndex, direction }, this.rng, this.eventBus);
     const grid = ReelManager.extractGrid(this.state.reelStrips, this.state.reelIndices);
     this.reelView.setGrid(grid);
@@ -637,7 +701,7 @@ export class RunScene extends Phaser.Scene {
     this.hideHints();
     if (!this.campaignMap) return;
     this.tooltip?.hide();
-    this.campaignMap.open(this.state.waveNumber);
+    this.campaignMap.open(this.state.waveNumber, this.state.missions);
   }
 
 
@@ -793,13 +857,14 @@ export class RunScene extends Phaser.Scene {
     inspectBg.setStrokeStyle(2, 0xffd166);
     this.inspectionBanner.add(inspectBg);
 
-    this.inspectionText = this.add.text(0, 0, '★ ПРОВЕРКА ОТК: Победить за 40 сек! Награда: +50 Шестерней ★', {
+    this.inspectionText = this.add.text(0, 0, '', {
       fontFamily: 'monospace',
       fontSize: '14px',
       color: '#ffd166',
       fontStyle: 'bold'
     }).setOrigin(0.5);
     this.inspectionBanner.add(this.inspectionText);
+    fitBox(this.inspectionText, 700, 30);
 
     this.inspectionBanner.setVisible(false);
     this.inspectionBanner.setDepth(200);
@@ -812,11 +877,11 @@ export class RunScene extends Phaser.Scene {
     overlay.setInteractive();
     this.waveResultContainer.add(overlay);
 
-    const panel = this.add.rectangle(0, 0, 600, 320, 0x1f1610);
+    const panel = this.add.rectangle(0, 0, 960, 390, 0x1f1610);
     panel.setStrokeStyle(4, 0xffd166);
     this.waveResultContainer.add(panel);
 
-    const title = this.add.text(0, -90, '★ ВОЛНА ОТРАЖЕНА! ★', {
+    const title = this.add.text(0, -142, '★ ВОЛНА ОТРАЖЕНА! ★', {
       fontFamily: 'monospace',
       fontSize: '28px',
       color: '#ffd166',
@@ -826,19 +891,23 @@ export class RunScene extends Phaser.Scene {
 
     this.waveResultText = this.add.text(0, -20, 'Награда за оборону: +25 Шестерней', {
       fontFamily: 'sans-serif',
-      fontSize: '18px',
+      fontSize: '26px',
+      align: 'center',
+      wordWrap: { width: 876 },
+      lineSpacing: 6,
       color: '#e9ecef'
     }).setOrigin(0.5);
     this.waveResultContainer.add(this.waveResultText);
+    fitBox(this.waveResultText, 880, 175);
 
-    const toShopBtn = this.add.rectangle(0, 65, 300, 52, 0xd4a373);
+    const toShopBtn = this.add.rectangle(0, 121, 410, 76, 0xd4a373);
     toShopBtn.setStrokeStyle(2, 0xffd166);
     toShopBtn.setInteractive({ useHandCursor: true });
     this.waveResultContainer.add(toShopBtn);
 
-    const toShopTxt = this.add.text(0, 65, 'В МАСТЕРСКУЮ ГОРНА ▶', {
+    const toShopTxt = this.add.text(0, 121, 'В МАСТЕРСКУЮ ГОРНА ▶', {
       fontFamily: 'monospace',
-      fontSize: '16px',
+      fontSize: '24px',
       color: '#1f1610',
       fontStyle: 'bold'
     }).setOrigin(0.5);
@@ -867,6 +936,7 @@ export class RunScene extends Phaser.Scene {
     this.evolutionModal.on('evolution_selected', (data: { unitId: string; chosenBranchDefId: string }) => {
       RunReducer.dispatch(this.state, { type: 'CHOOSE_EVOLUTION', unitId: data.unitId, chosenBranchDefId: data.chosenBranchDefId }, this.rng, this.eventBus);
       this.syncUnitCards();
+      this.saveRun();
     });
 
     // Shop actions
@@ -931,6 +1001,10 @@ export class RunScene extends Phaser.Scene {
     this.eventBus.on('wave_completed', (data) => {
       this.lastWaveReward = data.rewardCogs;
     });
+    this.eventBus.on('inspection_completed', data => {
+      this.inspectionResult = data.success ? t('inspection.success', { cogs: data.bonusCogs }) :
+        t('inspection.fail', { hp: (this.state.combatState?.boilerHp ?? this.state.boilerHp) - this.state.boilerHp });
+    });
 
     this.eventBus.on('bench_overflow', (data) => {
       const name = t(UNITS_DATA[data.unitDefId]?.nameKey ?? '') || 'Робот';
@@ -973,7 +1047,7 @@ export class RunScene extends Phaser.Scene {
   }
 
   public handleSpinClick(): void {
-    if (this.isSpinning || this.state.phase !== 'PREP') return;
+    if (this.isSpinning || this.state.phase !== 'PREP' || this.fieldBlocked()) return;
 
     // Check if extra spin and can't afford steam
     if (this.state.freeSpinsLeft <= 0 && this.state.economy.steam < BALANCE.EXTRA_SPIN_STEAM_COST) {
@@ -986,12 +1060,22 @@ export class RunScene extends Phaser.Scene {
     this.spinButton?.setFillStyle(0x6c757d);
     this.reelView.setSpinEnabled(false);
 
-    // Dispatch spin
+    // The reducer resets holds after rolling. Animate the reels that actually turned.
+    const held: [boolean, boolean, boolean] = [...this.state.heldReels];
     RunReducer.dispatch(this.state, { type: 'SPIN' }, this.rng, this.eventBus);
+    if (!this.state.lastSpinResult) {
+      this.isSpinning = false;
+      this.reelView.clearPaylines();
+      this.reelView.updateHolds(this.state.heldReels);
+      this.refreshHUD();
+      this.showFloatingText(224 - this.margin, 434, t('ui.jam_stopped'), '#ff8a7a');
+      return;
+    }
     const finalGrid = ReelManager.extractGrid(this.state.reelStrips, this.state.reelIndices);
 
-    this.reelView.playSpinAnimation(finalGrid, this.state.heldReels, () => {
+    this.reelView.playSpinAnimation(finalGrid, held, () => {
       this.isSpinning = false;
+      this.reelView.updateHolds(this.state.heldReels);
       this.refreshHUD();
       // three crowns: choose the legendary once the reels have stopped
       this.offerJackpotChoice();
@@ -1010,7 +1094,7 @@ export class RunScene extends Phaser.Scene {
   }
 
   public handleEngageClick(): void {
-    if (this.isSpinning || this.state.phase !== 'PREP') return;
+    if (this.isSpinning || this.state.phase !== 'PREP' || this.fieldBlocked()) return;
 
     if (this.state.deployedUnits.length === 0) {
       // Quality-of-life: if player clicks Engage with units on bench, auto-deploy them to frontline
@@ -1031,6 +1115,8 @@ export class RunScene extends Phaser.Scene {
     }
 
     // Switch to Battle Phase
+    this.saveRun();
+    this.inspectionResult = '';
     RunReducer.dispatch(this.state, { type: 'START_BATTLE' }, this.rng, this.eventBus);
     this.scoutBanner?.setVisible(false);
     this.reelView.clearPaylines();
@@ -1061,14 +1147,10 @@ export class RunScene extends Phaser.Scene {
       this.bossBarText.setText('★ ЖЕЛЕЗНЫЙ КОЛОСС [ФАЗА 1: ТИТАН] ★');
       this.bossBarFill.setFillStyle(0xffd166);
       this.bossBarContainer.setVisible(true);
-    } else if (this.state.waveNumber === 5) {
-      this.inspectionText.setText('★ ПРОВЕРКА ОТК: Победить за 40 сек! Награда: +50 Шестерней ★');
-      this.inspectionBanner.setVisible(true);
-    } else if (this.state.waveNumber === 15) {
-      this.inspectionText.setText('★ ПРОВЕРКА ОТК: Кислотный шторм! Победить за 45 сек! ★');
-      this.inspectionBanner.setVisible(true);
-    } else if (this.state.waveNumber === 25) {
-      this.inspectionText.setText('★ ПРОВЕРКА ОТК: Тяжёлый конвой! Победить за 50 сек! ★');
+    }
+    const trial = WAVES_DATA[this.state.waveNumber - 1]?.inspectionChallenge;
+    if (trial?.type === 'speed_trial') {
+      this.inspectionText.setText(t('inspection.banner', { seconds: trial.targetParam, cogs: trial.bonusCogs }));
       this.inspectionBanner.setVisible(true);
     }
 
@@ -1113,7 +1195,9 @@ export class RunScene extends Phaser.Scene {
         SoundManager.getInstance().playValveHiss();
         this.spawnParticleBurst(480, 300, 'fx_smoke_particle', 16);
         AnimationFX.playValveEruption(this);
-        this.showFloatingText(480, 300, 'ПРОРЫВ К КОТЛУ! -1 HP', '#e63946');
+        const damage = ev.amount ?? 1;
+        this.showFloatingText(480, 300, damage ? t('ui.breach_damage', { damage }) : t('ui.breach_blocked'),
+          damage ? '#e63946' : '#8fe39a');
       } else if (ev.type === 'boss_phase') {
         SoundManager.getInstance().playBossAlarm();
         this.spawnParticleBurst(960, 300, 'fx_fire_particle', 20);
@@ -1379,7 +1463,15 @@ export class RunScene extends Phaser.Scene {
     // robots can be rearranged right after the wave
     this.syncUnitCards();
 
-    this.waveResultText.setText(`Награда за волну: +${this.lastWaveReward} Шестерней\nОборона позиции успешна!`);
+    const result = [`Награда за волну: +${this.lastWaveReward} шестерён`];
+    if (this.inspectionResult) result.push(this.inspectionResult);
+    const order = this.state.missions?.[this.state.waveNumber];
+    const mission = missionAt(this.state.waveNumber);
+    if (mission && order) {
+      result.push(t(`mission.${order.route}.${order.success ? 'win' : 'fail'}`));
+      result.push(order.success ? t('mission.aid', { boss: mission.boss }) + ' · ' + supportText(order.route) : t('mission.lost'));
+    }
+    this.waveResultText.setText(result.join('\n'));
     this.waveResultContainer.setVisible(true);
 
     if (this.state.waveNumber % 10 === 0) {
@@ -1422,6 +1514,7 @@ export class RunScene extends Phaser.Scene {
   }
 
   private startPrepPhase(): void {
+    this.reelView.updateHolds(this.state.heldReels);
     this.engageButton.setAlpha(1);
     this.engageIcon.setAlpha(1);
     this.engageButtonText.setText(`В БОЙ ▶${keyHint('Enter')}`);
@@ -1448,6 +1541,7 @@ export class RunScene extends Phaser.Scene {
 
     this.refreshHUD();
     this.syncUnitCards();
+    this.offerMission();
     this.saveRun();
   }
 
@@ -1521,6 +1615,7 @@ export class RunScene extends Phaser.Scene {
     }
 
     this.refreshBenchTitle();
+    this.refreshMissionPlate();
 
     // robots that fought in the last wave were locked for the battle — unlock them for prep
     const canDrag = RunReducer.canArrange(this.state);
@@ -1532,13 +1627,13 @@ export class RunScene extends Phaser.Scene {
   /** Campaign map (ribbon click / K) and the «МЕНЮ» button (Esc). */
   private setupCampaignAndMenu(): void {
     this.campaignMap = new CampaignMapModal(this);
-    this.input.keyboard?.on('keydown-K', () => {
-      if (DialogueModal.isBusy()) return;
+    bindShortcut(this, 'keydown-K', () => {
+      if (this.choosing() || this.skillTreeModal.visible) return;
       if (this.campaignMap.visible) this.campaignMap.hide();
       else this.openCampaignMap();
     });
     this.hud.on('open_menu', () => this.exitToMenu());
-    this.input.keyboard?.on('keydown-ESC', () => {
+    bindShortcut(this, 'keydown-ESC', () => {
       // the Esc that skipped a story dialogue must not also leave for the menu
       if (DialogueModal.isBusy()) return;
       if (this.campaignMap.visible) this.campaignMap.hide();
@@ -1578,7 +1673,8 @@ export class RunScene extends Phaser.Scene {
       this.skillTreeModal.open(this.state, RunReducer.canArrange(this.state));
     };
     this.hud.on('open_skills', open);
-    this.input.keyboard?.on('keydown-T', () => {
+    bindShortcut(this, 'keydown-T', () => {
+      if (this.choosing() || this.campaignMap.visible) return;
       if (this.skillTreeModal.visible) this.skillTreeModal.hide();
       else open();
     });
